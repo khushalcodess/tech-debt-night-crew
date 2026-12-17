@@ -1,3 +1,7 @@
+# Private runtime evidence and worktrees
+/runs/
+/.state/
+
 # Logs
 logs
 *.log

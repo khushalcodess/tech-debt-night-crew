@@ -1,0 +1,12 @@
+{
+  "name": "tech-debt-night-crew",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.14.0" },
+  "scripts": { "test": "node --test", "start": "node --env-file-if-exists=.env src/main.js" },
+  "dependencies": {
+    "@future-agi/omega-core": "1.5.0",
+    "@future-agi/omega-sdk": "1.5.0",
+    "@future-agi/omega-memory": "1.5.0"
+  }
+}
