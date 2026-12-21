@@ -1,7 +1,7 @@
 import { agent } from '@future-agi/omega-sdk';
 import { FileMemoryStore } from '@future-agi/omega-memory';
 import {
-  AgentWorkflowRunner, ChatCompletionsCompatibleProvider, OmegaRuntime,
+  AgentWorkflowRunner, OmegaRuntime,
   ProviderRegistry, ToolRegistry, agentStep, defineWorkflow, outputStep,
   CommandSubagentRunner, LocalSandbox, createShellSubagentProfile,
 } from '@future-agi/omega-core';
@@ -14,10 +14,7 @@ const instructions = {
   reporter: 'Suggest one short next action for the developer based on the observed outcomes. Do not invent results or links.',
 };
 
-export function createCrew(dir, providerOptions, save) {
-  const provider = new ChatCompletionsCompatibleProvider({
-    ...providerOptions, id: 'crew', totalTimeoutMs: 90000,
-  });
+export function createCrew(dir, provider, save) {
   const runtime = new OmegaRuntime({
     providers: new ProviderRegistry().register(provider), tools: new ToolRegistry(),
     memory: new FileMemoryStore(join(dir, 'memory.json')),

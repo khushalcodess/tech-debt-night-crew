@@ -7,6 +7,7 @@ import { git, hash } from './agents/fixer.js';
 import { rank } from './agents/scout.js';
 import { services } from './integrations/services.js';
 import { createCrew } from './omega/crew.js';
+import { modelRoute, oauthProvider } from './omega/oauth.js';
 import { shift } from './omega/shift.js';
 
 const env = process.env;
@@ -28,8 +29,8 @@ function settings() {
   requireThat(env.SONAR_TOKEN, 'Set SONAR_TOKEN');
   if (repo !== defaultRepo) requireThat(env.AUTHORIZED_TARGET === repo && env.TARGET_PATH && env.SONAR_PROJECT && env.SONAR_ORGANIZATION, 'Confirm eligible target and mapping');
   if (mode !== 'scout') {
-    requireThat(env.TRUSTED_TARGET === repo && env.OMEGA_MODEL && env.OMEGA_MODEL_API_KEY &&
-      /^https:\/\//.test(env.OMEGA_MODEL_BASE_URL), 'Check trusted target and Omega credentials');
+    requireThat(env.TRUSTED_TARGET === repo, 'Check trusted target');
+    requireThat(env.APPDATA, 'Omega CLI requires the Windows npm installation');
     requireThat(!config.publish || env.GITHUB_TOKEN, 'Drafts need GITHUB_TOKEN');
     const remote = git(config.target, 'remote', 'get-url', 'origin').replace(/\.git$/, '');
     requireThat([`https://github.com/${repo}`, `git@github.com:${repo}`].includes(remote), 'Target remote mismatch');
@@ -56,7 +57,7 @@ async function worker(config) {
       return true;
     }
     const file = join(dir, 'state.json');
-    const identity = hash(JSON.stringify([config, env.OMEGA_MODEL, env.OMEGA_MODEL_BASE_URL]));
+    const identity = hash(JSON.stringify([config, modelRoute, env.OMEGA_PROFILE, env.OMEGA_HOME]));
     const state = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {
       identity, start: new Date().toISOString(), restarts: -1, items: [], errors: 0,
       activeMs: 0, scans: 0, failures: 0, next: 0,
@@ -69,8 +70,7 @@ async function worker(config) {
       log(event, data);
     }
     save('worker', { id, mode, target: config.repo, restarts: state.restarts });
-    const decide = createCrew(dir, { model: env.OMEGA_MODEL, baseUrl: env.OMEGA_MODEL_BASE_URL,
-      apiKey: env.OMEGA_MODEL_API_KEY }, save);
+    const decide = createCrew(dir, oauthProvider(), save);
     return await shift({ state, config, api, save, decide, output, dir }, sleep);
   } finally { lock.close(); }
 }

@@ -1,11 +1,14 @@
 import test from 'node:test';
-import { fork } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createCrew } from '../src/omega/crew.js';
+import { oauthProvider } from '../src/omega/oauth.js';
 import { rank } from '../src/agents/scout.js';
 import { fix, git, checkPatch } from '../src/agents/fixer.js';
 import { gatekeeper } from '../src/agents/gatekeeper.js';
@@ -26,12 +29,104 @@ test('rank short fixes first and reject unsafe scope', () => {
   assert.deepEqual(rows.filter(i => !i.reason).map(i => i.key), ['B', 'A']);
 });
 
-function provider(reply) {
-  return { model: 'test', baseUrl: 'https://example.invalid', fetch: async () => {
-    const chunk = { choices: [{ index: 0, delta: { content: reply() }, finish_reason: 'stop' }] };
-    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream' } });
-  } };
+const oauth = { vendor: 'openai', configured: true, authMode: 'oauth' };
+const cliEnv = { APPDATA: tmpdir(), OPENAI_API_KEY: 'unused', OMEGA_MODEL_API_KEY: 'unused',
+  GITHUB_TOKEN: 'unused', SONAR_TOKEN: 'unused', NODE_OPTIONS: 'unused' };
+function provider(reply, vendors = [oauth]) {
+  return oauthProvider(async (node, args, options) => {
+    if (args[1] === 'auth') return { stdout: JSON.stringify({ vendors }) };
+    return { stdout: reply(args, options) };
+  }, cliEnv);
 }
+
+test('all four agents use isolated, tool-free CLI calls and retain role instructions', async t => {
+  const dir = temp(t);
+  const calls = [];
+  const model = oauthProvider(async (node, args, { env, cwd }) => {
+    assert.equal(node, process.execPath);
+    assert.deepEqual(env, { APPDATA: tmpdir(), OMEGA_NO_UPDATE_CHECK: '1' });
+    if (args[1] === 'auth') {
+      assert.deepEqual(args.slice(1), ['auth', 'status', '--json']);
+      calls.push('auth');
+      return { stdout: JSON.stringify({ vendors: [oauth] }) };
+    }
+    assert.deepEqual(args.slice(1, -1), ['run', '--spec', 'omega.agent.json', '--backend', 'openai',
+      '--model', 'openai/codex/gpt-5.6-terra', '--no-mcp', '--no-learned-skills', '--input']);
+    const spec = JSON.parse(readFileSync(join(cwd, 'omega.agent.json')));
+    assert.equal(spec.memory.enabled, false);
+    assert.equal(spec.sandbox.mode, 'none');
+    assert.equal(spec.tools, undefined);
+    assert.match(args.at(-1), /untrusted-payload/);
+    calls.push(spec.instructions);
+    return { stdout: '  SAFE\n' };
+  }, cliEnv);
+  const decide = createCrew(dir, model, () => {});
+  for (const [role, instruction] of Object.entries({ scout: 'Select the safest', fixer: 'Give Tirion',
+    gatekeeper: 'Review this small diff', reporter: 'Suggest one short' })) {
+    assert.equal(await decide(role, { value: 'untrusted-payload' }, {}), 'SAFE');
+    assert.equal(calls.shift(), 'auth');
+    assert.ok(calls.shift().includes(instruction));
+  }
+  assert.deepEqual(calls, []);
+});
+
+test('retaining CLI specs does not block Scout memory locks or the next decision', { timeout: 15000 }, async t => {
+  const dir = temp(t);
+  const runs = [];
+  const model = oauthProvider(async (_, args, { cwd }) => {
+    if (args[1] === 'auth') return { stdout: JSON.stringify({ vendors: [oauth] }) };
+    runs.push(cwd);
+    return { stdout: 'SKIP' };
+  }, cliEnv, { retainIn: dir });
+  const decide = createCrew(dir, model, () => {});
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await decide('scout', { candidates: [], pending: i }, {}), 'SKIP');
+    const files = readdirSync(dir);
+    assert.ok(files.includes('memory.json'));
+    assert.deepEqual(files.filter(name => name.endsWith('.lock')), []);
+    assert.ok(readdirSync(runs[i]).includes('omega.agent.json'));
+  }
+  assert.equal(new Set(runs).size, 2);
+});
+
+for (const phase of ['auth', 'run']) {
+  test(`hung ${phase} child exits at the CLI deadline`, { timeout: 10000 }, async t => {
+    const fixture = fileURLToPath(new URL('../fixtures/hung-cli.js', import.meta.url));
+    const calls = [];
+    let exited, ready = false;
+    const model = oauthProvider((node, args, options) => {
+      calls.push(args[1]);
+      if (args[1] !== phase) return { stdout: JSON.stringify({ vendors: [oauth] }) };
+      const pending = promisify(execFile)(node, [fixture], options);
+      const child = pending.child;
+      t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); });
+      child.stdout.on('data', () => { ready = true; });
+      exited = new Promise(resolve => child.once('exit', resolve));
+      return pending;
+    }, cliEnv, { timeoutMs: 1500 });
+    await assert.rejects(model.generate({ messages: [] }), { message: 'Omega CLI timed out' });
+    await exited;
+    assert.ok(ready);
+    assert.deepEqual(calls, phase === 'auth' ? ['auth'] : ['auth', 'run']);
+  });
+}
+
+test('missing, ambiguous, invalid or API-key authentication never starts inference', async () => {
+  let calls = 0;
+  for (const vendors of [[], null, [oauth, oauth], [{ ...oauth, configured: false }],
+    [{ ...oauth, authMode: 'apiKey' }], [{ ...oauth, vendor: 'other' }]]) {
+    const model = provider(() => { calls++; return 'unexpected'; }, vendors);
+    await assert.rejects(model.generate({ messages: [] }), /Omega CLI OAuth/);
+  }
+  assert.equal(calls, 0);
+});
+
+test('CLI errors and empty output fail without exposing child diagnostics', async () => {
+  for (const reply of [() => '  ', () => { throw Error('private child output'); }]) {
+    await assert.rejects(provider(reply).generate({ messages: [] }),
+      { message: 'Omega CLI OAuth check or model request failed' });
+  }
+});
 
 test('actual Omega resumes a persisted checkpoint without repeating the completed model step', async t => {
   const dir = temp(t);
