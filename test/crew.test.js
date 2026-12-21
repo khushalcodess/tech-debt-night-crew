@@ -144,7 +144,11 @@ test('actual Omega resumes a persisted checkpoint without repeating the complete
 test('kill a worker after its decision, restore from disk in another process', { timeout: 90000 }, async t => {
   const dir = temp(t);
   const file = join(dir, 'checkpoint.json');
-  const child = fork(new URL('../fixtures/interrupt.js', import.meta.url), [dir, file]);
+  const child = fork(
+  new URL('../fixtures/interrupt.js', import.meta.url),
+  [],
+  { cwd: dir }
+);
   t.after(() => { if (child.exitCode === null && !child.killed) child.kill(); });
   const exit = once(child, 'exit');
   const [ready] = await Promise.race([once(child, 'message'), exit]);
