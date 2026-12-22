@@ -12,20 +12,40 @@ Built for the **Night Shift Hackathon**.
 ![Omega](https://img.shields.io/badge/Omega-Multi--Agent-7C3AED?style=for-the-badge)
 ![Node.js](https://img.shields.io/badge/Node.js-24.14.0-339933?style=for-the-badge&logo=node.js)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=for-the-badge&logo=javascript)
-![SonarCloud](https://img.shields.io/badge/Quality_Gate-Passed-22C55E?style=for-the-badge&logo=sonarcloud)
+[![Quality gate status](https://sonarcloud.io/api/project_badges/measure?project=khushalcodess_tech-debt-night-crew&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=khushalcodess_tech-debt-night-crew)
 
 ![Runtime](https://img.shields.io/badge/Autonomous_Runtime-7_Hours-2563EB?style=flat-square)
 ![Tests](https://img.shields.io/badge/Tests-13%2F13_Passed-22C55E?style=flat-square)
 ![Scans](https://img.shields.io/badge/Scans-83-2563EB?style=flat-square)
 ![License](https://img.shields.io/badge/License-MIT-yellow?style=flat-square)
 
-[Run Evidence](./runs/shift-01) · [SonarCloud Dashboard](https://sonarcloud.io/dashboard?id=khushalcodess_tech-debt-night-crew) · [Architecture](#system-architecture) · [Getting Started](#getting-started)
+[Run Evidence](./runs/shift-01) · [SonarCloud Dashboard](https://sonarcloud.io/dashboard?id=khushalcodess_tech-debt-night-crew) · [Architecture](#-system-architecture) · [Getting Started](#-getting-started)
 
 </div>
 
 ---
 
-## 🏆 Verified Overnight Run
+## TL;DR
+
+- Four Omega agents scan SonarCloud for technical debt, propose fixes, review them, and report results.
+- The overnight run completed 83 scans in 420 minutes with 0 errors and 0 restarts.
+- Gatekeeper rejected the only candidate, so the run produced 0 verified fixes.
+- In a later human-reviewed session, Tirion fixed `javascript:S7773` in `src/agents/scout.js`.
+- After the merge, SonarCloud issues on `main` dropped from 1 to 0 and the Quality Gate passed.
+
+## Built with Tirion
+
+The initial project scaffold was developed with ChatGPT guidance, not Tirion.
+
+**Autonomous run:** During the seven-hour run, the Fixer agent used Tirion to propose a change. Gatekeeper rejected it.
+
+**Later human-reviewed fix:** On December 22, 2026, Tirion replaced `parseInt` with `Number.parseInt` in Scout. All 13 tests passed. The fix merged through PR #1 and does not count toward the overnight results.
+
+[Build log](./docs/BUILD-LOG.md) · [Tirion session](./docs/screenshots/tirion-fix-s7773.png) · [SonarCloud after the merge](./docs/screenshots/sonar-after-tirion-fix.png)
+
+---
+
+## 🏆 Completed Overnight Run
 
 Tech Debt Night Crew successfully completed a seven-hour unattended overnight run on December 21–22, 2026.
 
@@ -180,15 +200,18 @@ Recovery mechanisms include:
 - Duplicate-operation prevention.
 - Reuse of completed decisions, tests, and commits.
 
-### Demonstrated Recovery Test
+### Try the pull-the-plug test in 2 minutes
 
-An offline integration test deliberately terminates a child worker after a durable decision boundary.
-
-A separate process restores the saved checkpoint and resumes the workflow.
+From the repository root, run these commands in PowerShell:
 
 ```powershell
+npm.cmd ci
 node --test --test-name-pattern="kill a worker after its decision"
 ```
+
+**Expected result:** One recovery test passes with zero failures.
+
+The test stops a child worker after it saves a decision. A separate process restores the checkpoint and resumes the workflow. This exercises real Omega checkpoint recovery with a stubbed model transport, not a live AI provider interruption.
 
 Observed result:
 
@@ -202,13 +225,11 @@ fail 0
 
 The complete test suite also verifies that Omega resumes persisted checkpoints without repeating a completed model step.
 
-These tests use real Omega workflow execution with a stubbed model transport. They demonstrate process interruption recovery, not live-provider crash recovery.
-
 ---
 
 ## 📊 Code Quality
 
-Latest observed SonarCloud dashboard:
+SonarCloud dashboard before the human-reviewed fix:
 
 | Metric | Result |
 |---|---|
@@ -222,7 +243,7 @@ Latest observed SonarCloud dashboard:
 
 [View SonarCloud Dashboard](https://sonarcloud.io/dashboard?id=khushalcodess_tech-debt-night-crew)
 
-The remaining maintainability issue was not claimed as resolved.
+After PR #1 merged, [SonarCloud reported 0 issues on `main`](./docs/screenshots/sonar-after-tirion-fix.png), down from 1. The Quality Gate passed on `main`.
 
 ---
 
@@ -617,10 +638,9 @@ They do not independently certify live connectivity or six hours of autonomy. Th
 ## ⚠️ Known Limitations
 
 - The completed overnight run attempted one candidate fix, which was rejected during review.
-- No independently verified technical debt fix is claimed.
-- One maintainability issue remains on the main branch.
+- The overnight run produced no independently verified fixes. The later human-reviewed fix was separate.
 - SonarCloud coverage data was not reported.
-- Vortex activation was unavailable; this project does not activate or simulate Vortex.
+- Vortex was not available in our Tirion setup; SonarCloud is connected through GitHub and the Gatekeeper checks its Quality Gate.
 - Full branch analysis depends on SonarCloud plan and region availability.
 - Live provider connectivity and rate limits may affect future runs.
 - The demonstrated crash recovery test uses a stubbed model transport.
